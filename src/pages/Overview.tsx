@@ -2,12 +2,13 @@
 // load curve, the halls, health, the top fixes and what is stopped now. Every
 // value comes from the same live model as the other pages; each card links on.
 import clsx from 'clsx'
-import { AlertTriangle, ArrowRight, CircleCheck, Eye, Package, Power, ShieldAlert, Sun, Timer, Zap, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, ArrowRight, CircleCheck, Cloud, Coins, Eye, Factory, Gauge, Leaf, Package, Power, ShieldAlert, Sun, Zap, type LucideIcon } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { HALLS, MACHINES, SITE } from '../data/din'
 import { short, stopRgb, useCountUp, useMounted } from '../components/ui/kit'
-import { fmt } from '../lib/format'
+import { fmt, pkr } from '../lib/format'
+import { CO2 } from '../sim/costs'
 import { DT_MACHINES, OE_SHARE, monthStops, stoppedNow, sum, todayStops } from '../sim/downtime'
 import { DAY_CURVE, MILL_UKG, todaySoFar } from '../sim/engine'
 import { HEALTH_LIST, healthCounts } from '../sim/health'
@@ -34,7 +35,9 @@ export function Overview() {
   const hc = healthCounts()
   const avgHealth = Math.round(HEALTH_LIST.reduce((s, h) => s + h.score, 0) / HEALTH_LIST.length)
   const { load, grid, solar } = live.mix
-  const fixes = [...INSIGHTS].sort((a, b) => Number(b.kind === 'downtime') - Number(a.kind === 'downtime') || (b.kgMonth ?? 0) - (a.kgMonth ?? 0)).slice(0, 3)
+  // INSIGHTS is ranked energy waste first (most rupees), then downtime, then machine problems
+  const fixes = INSIGHTS.filter((i) => i.kind !== 'verified').slice(0, 3)
+  const day = todaySoFar(live.hour)
   const halls = HALLS.map((h) => {
     const ms = MACHINES.filter((m) => m.hallId === h.id)
     return { id: h.id, name: h.name, kw: ms.reduce((s, m) => s + live.machines[m.id].kw, 0), stopped: ms.filter((m) => live.machines[m.id].status === 'stopped').length }
@@ -53,7 +56,7 @@ export function Overview() {
 
       {/* Hero + sources */}
       <section className="grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-4 mt-5 sm:mt-6">
-        <Hero load={load} running={running} total={DT_MACHINES.length} kgToday={kgToday} stopsToday={today.length} />
+        <Hero load={load} running={running} total={DT_MACHINES.length} ukg={day.ukg} costToday={day.cost} />
         <div className="grid grid-rows-[auto_auto_minmax(0,1fr)] gap-4 min-w-0">
           <div className="grid grid-cols-2 gap-4">
             <SourceRing label="Grid" icon={Zap} share={load ? grid / load : 0} kw={grid} color="#3D7FC4" />
@@ -67,6 +70,9 @@ export function Overview() {
           </Card>
         </div>
       </section>
+
+      {/* Energy and carbon so far today */}
+      <EnergyCarbon hour={live.hour} lost={kgToday} />
 
       {/* The other layers at a glance */}
       <section className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4 mt-4">
@@ -119,7 +125,11 @@ export function Overview() {
                   <span className="flex-1 min-w-0 leading-tight">
                     <span className="block text-[13px] font-semibold line-clamp-2 group-hover:text-brand transition-colors">{i.title}</span>
                     <span className="block text-[11.5px] mt-0.5">
-                      {i.kgMonth ? (
+                      {i.rsMonth > 0 ? (
+                        <span className="text-brand font-semibold num">
+                          <Zap size={11} className="inline -mt-0.5" /> {pkr(i.rsMonth)} / month
+                        </span>
+                      ) : i.kgMonth ? (
                         <span className="text-alarm font-semibold num">{fmt(i.kgMonth)} kg / month</span>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-warn font-semibold">
@@ -141,7 +151,7 @@ export function Overview() {
 
 /* ------------------------------ hero ------------------------------ */
 
-function Hero({ load, running, total, kgToday, stopsToday }: { load: number; running: number; total: number; kgToday: number; stopsToday: number }) {
+function Hero({ load, running, total, ukg, costToday }: { load: number; running: number; total: number; ukg: number; costToday: number }) {
   const on = useMounted()
   const v = useCountUp(load)
   const p = kwParts(v)
@@ -203,9 +213,9 @@ function Hero({ load, running, total, kgToday, stopsToday }: { load: number; run
       </div>
 
       <div className="grid grid-cols-3 gap-2 sm:gap-4 mt-auto pt-4 border-t border-line">
+        <HeroStat icon={Gauge} tone="text-brand" value={fmt(ukg, 2)} unit="kWh" label="Units per kg of yarn" />
+        <HeroStat icon={Coins} tone="text-fg" value={pkr(costToday).replace('Rs ', '')} unit="Rs" label="Energy cost today" />
         <HeroStat icon={CircleCheck} tone="text-brand" value={`${running}`} unit={`/${total}`} label="Running" />
-        <HeroStat icon={Package} tone={kgToday ? 'text-alarm' : 'text-brand'} value={fmt(kgToday)} unit="kg" label="Yarn lost today" />
-        <HeroStat icon={Timer} tone="text-fg" value={String(stopsToday)} label="Stops today" />
       </div>
     </section>
   )
@@ -220,6 +230,54 @@ function HeroStat({ icon: Icon, tone, value, unit, label }: { icon: LucideIcon; 
         {unit && <span className="text-[12px] sm:text-[13px] text-muted font-semibold ml-0.5">{unit}</span>}
       </div>
       <div className="text-[11px] sm:text-[12px] text-muted mt-1 truncate">{label}</div>
+    </div>
+  )
+}
+
+/* ------------------------------ energy & carbon ------------------------------ */
+
+/**
+ * Energy used since midnight, split grid / solar, and the CO2 that comes with it.
+ * Grid CO2 uses an estimated grid emission factor (CO2.grid, kg per kWh); solar counts as zero.
+ */
+function EnergyCarbon({ hour, lost }: { hour: number; lost: number }) {
+  const day = todaySoFar(hour)
+  const made = Math.max(0, day.kg - lost)
+  const co2 = day.gridKwh * CO2.grid
+  const avoided = day.solarKwh * CO2.grid
+  const perKg = made > 0 ? co2 / made : 0
+  const t = (kg: number) => fmt(kg / 1000, 1)
+  return (
+    <section className="rise rounded-2xl border border-line bg-panel p-4 sm:p-5 mt-4 min-w-0" style={{ animationDelay: '140ms' }}>
+      <div className="flex items-center gap-2 mb-4 flex-wrap">
+        <h2 className="text-[11px] uppercase tracking-[0.12em] font-semibold text-faint">Energy & carbon today</h2>
+        <span className="text-[11px] text-faint ml-auto">Grid CO₂ at an estimated {CO2.grid} kg per unit · solar counted as zero</span>
+        <Link to="/energy" className="focus-ring w-7 h-7 grid place-items-center rounded-lg text-faint hover:text-fg hover:bg-sunken" aria-label="Open Energy & savings">
+          <ArrowRight size={15} />
+        </Link>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-4">
+        <EnergyStat icon={Factory} color="rgb(var(--brand))" value={fmt(day.kwh)} unit="kWh" label="Energy used" />
+        <EnergyStat icon={Zap} color="#3D7FC4" value={fmt(day.gridKwh)} unit="kWh" label="From the grid" />
+        <EnergyStat icon={Sun} color="#E0A100" value={fmt(day.solarKwh)} unit="kWh" label="From solar" />
+        <EnergyStat icon={Cloud} color="rgb(var(--muted))" value={t(co2)} unit="t CO₂" label="Emitted today" />
+        <EnergyStat icon={Leaf} color="rgb(var(--brand))" value={t(avoided)} unit="t CO₂" label="Avoided by solar" />
+        <EnergyStat icon={Package} color="rgb(var(--fg))" value={fmt(perKg, 2)} unit="kg CO₂" label="Per kg of yarn" />
+      </div>
+    </section>
+  )
+}
+
+function EnergyStat({ icon: Icon, color, value, unit, label }: { icon: LucideIcon; color: string; value: string; unit: string; label: string }) {
+  return (
+    <div className="min-w-0">
+      <div className="flex items-center gap-1.5 text-[11.5px] text-muted">
+        <Icon size={13} style={{ color }} /> <span className="truncate">{label}</span>
+      </div>
+      <div className="num font-display font-bold text-[20px] sm:text-[22px] leading-none mt-1.5">
+        {value}
+        <span className="text-[11.5px] text-muted font-semibold ml-1">{unit}</span>
+      </div>
     </div>
   )
 }

@@ -122,7 +122,7 @@ const ALL_INSIGHTS: Insight[] = [
     machineIds: ['RF-34'],
     where: 'Ring Hall 2 · LT#3&4',
     impact: `About ${Math.round(rf34ExtraKw * 21 * 30).toLocaleString('en-PK')} extra units a month.`,
-    rsMonth: 0,
+    rsMonth: rf34ExtraKw * 21 * 30 * BLENDED,
     nextStep: 'Check spindle tape tension, the drafting system and the suction fan on Frame 34 at the next doff.',
     heard: 'Engineers check every machine with a clamp meter every day to see if the load is right.',
   },
@@ -211,8 +211,13 @@ const ALL_INSIGHTS: Insight[] = [
   },
 ]
 
-// The simple version shows only downtime and machine problems, with no prices
-export const INSIGHTS = ALL_INSIGHTS.filter((i) => i.kind === 'downtime' || i.kind === 'problem')
+// Hackathon version: every finding, energy waste included, with illustrative rupee figures.
+// Energy waste first (most rupees first), then downtime (most yarn first), then
+// machine problems, then savings already confirmed.
+const KIND_ORDER: Record<Kind, number> = { waste: 0, downtime: 1, problem: 2, verified: 3 }
+export const INSIGHTS = [...ALL_INSIGHTS].sort(
+  (a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || b.rsMonth - a.rsMonth || (b.kgMonth ?? 0) - (a.kgMonth ?? 0),
+)
 export const insightById = Object.fromEntries(INSIGHTS.map((i) => [i.id, i]))
 export const insightForMachine = (id: string) => INSIGHTS.find((i) => i.machineIds.includes(id))
 

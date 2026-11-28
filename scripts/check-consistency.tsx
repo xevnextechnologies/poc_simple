@@ -1,11 +1,11 @@
 // Consistency check: the same number must come out the same everywhere.
 import { MACHINES, FEEDERS, TOTAL_SOLAR_KWP, SITE } from '../src/data/din'
 import { snapshot, DAY_CURVE, todaySoFar, byArea } from '../src/sim/engine'
-import { INSIGHTS, MDI } from '../src/sim/insights'
+import { INSIGHTS, MDI, OPEN_RS_MONTH } from '../src/sim/insights'
 import { TRACK } from '../src/sim/tracking'
 import { HEALTH_LIST, PERF_FLAGGED, healthCounts } from '../src/sim/health'
 import { nonLinearRegister, BUS_PQ, thdv, tdd, resonanceOrder } from '../src/sim/pq'
-import { AREA_DAY_KWH, DAY_KWH, last30, PRODUCTION_TODAY, KG_PER_DAY } from '../src/sim/costs'
+import { AREA_DAY_KWH, DAY_KWH, ESTIMATED_RS, LEDGER, SAVING_NOW_RS, VERIFIED_RS, last30, PRODUCTION_TODAY, KG_PER_DAY } from '../src/sim/costs'
 import { answer, SUGGESTIONS } from '../src/sim/assistant'
 import { DEMO, LIVE_STOPS } from '../src/sim/scenarios'
 import { DT_MACHINES, POSSIBLE_KG_MONTH, kgPerHour, byGroup, byReason, bySection, isPlanned, monthStops, stoppedNow, totals } from '../src/sim/downtime'
@@ -36,12 +36,17 @@ ok(nonLinearRegister().reduce((x, g) => x + g.count, 0) === MACHINES.length, `Ha
 
 // 2. Findings
 ok(INSIGHTS.every((i) => TRACK[i.id]), 'Every finding has an owner, status and measure')
-// Simple version: only downtime and machine problems, and no prices anywhere
-ok(INSIGHTS.every((i) => i.kind === 'downtime' || i.kind === 'problem'), `Findings are downtime or machine problems only (${INSIGHTS.length})`)
-ok(INSIGHTS.every((i) => i.rsMonth === 0), 'No finding carries a rupee amount')
+// Hackathon version: energy findings included, with illustrative rupee figures
+const KIND_ORDER = { waste: 0, downtime: 1, problem: 2, verified: 3 } as const
+ok(INSIGHTS.some((i) => i.kind === 'waste'), `Energy-waste findings are shown (${INSIGHTS.filter((i) => i.kind === 'waste').length})`)
+ok(INSIGHTS.every((i, n) => n === 0 || KIND_ORDER[INSIGHTS[n - 1].kind] <= KIND_ORDER[i.kind]), 'Findings ranked energy waste first, then downtime, machine problems, confirmed savings')
+ok(INSIGHTS.filter((i) => i.kind === 'waste' || i.kind === 'verified').every((i) => i.rsMonth > 0), 'Every energy finding carries a rupee amount')
+ok(INSIGHTS.filter((i) => i.kind === 'downtime').every((i) => i.rsMonth === 0), 'Downtime findings are counted in kg, not rupees')
+ok(near(OPEN_RS_MONTH, INSIGHTS.filter((i) => i.kind === 'waste').reduce((x, i) => x + i.rsMonth, 0)), `Open energy waste adds up (Rs ${Math.round(OPEN_RS_MONTH)} / month)`)
+ok(near(SAVING_NOW_RS, LEDGER.reduce((x, r) => x + r.nowRs, 0)) && VERIFIED_RS >= ESTIMATED_RS, 'Savings ledger totals agree; measured savings at least the estimate')
+ok(LEDGER.filter((r) => r.insightId).every((r) => INSIGHTS.some((i) => i.id === r.insightId)), 'Every ledger link opens a finding')
 const textOf = (o: unknown) => JSON.stringify(o, (_k, v) => (typeof v === 'function' ? undefined : v))
-ok(!INSIGHTS.some((i) => /\bRs\b|rupee|lakh|crore/i.test(textOf(i))), 'No rupees in any finding text')
-ok(!INSIGHTS.some((i) => /\bRs\b|rupee|lakh|crore/i.test(textOf(TRACK[i.id]))), 'No rupees in any fix plan')
+ok(!INSIGHTS.some((i) => /\bDin\b|\bDIL\b/.test(textOf(i))), 'No customer name in any finding text')
 ok(PERF_FLAGGED.some((r) => r.id === 'RF-34'), 'Ring Frame 34 still flagged as a machine problem')
 ok(near(MDI.restartPeak, Math.max(...DAY_CURVE.map((d) => d.grid))), `Restart peak is the day's highest grid demand (${MDI.restartPeak.toFixed(0)} kW)`)
 
@@ -100,11 +105,11 @@ ok(d30.length === 30, '30 days of history')
 for (const q of SUGGESTIONS.flatMap((g) => g.qs)) {
   const a = answer(q)
   const words = [...a.paras, a.sources, ...(a.reading ?? [])].join(' ')
-  ok(!a.paras[0].startsWith('I am not sure') && !/\bRs\b|rupee|lakh|crore|\bDin\b|DIL/.test(words), `Chat answers, no prices or customer name: "${q}"`)
+  ok(!a.paras[0].startsWith('I am not sure') && !/\bDin\b|DIL/.test(words), `Chat answers, no customer name: "${q}"`)
 }
 for (const q of ['Card 21 kyun band hai?', 'Tell me about Ring Frame 34', 'How is the mill doing right now?']) {
   const a = answer(q)
-  ok(!/\bRs\b|rupee|lakh|crore|\bDin\b|DIL/.test([...a.paras, a.sources].join(' ')), `Typed question has no prices: "${q}"`)
+  ok(!/\bDin\b|DIL/.test([...a.paras, a.sources].join(' ')), `Typed question has no customer name: "${q}"`)
 }
 ok(answer('roi').paras.length > 0, 'Chat fallback exists')
 

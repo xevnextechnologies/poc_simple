@@ -6,6 +6,7 @@ import clsx from 'clsx'
 import {
   AlertTriangle,
   ArrowRight,
+  BadgeCheck,
   BookOpen,
   Bot,
   Check,
@@ -19,24 +20,28 @@ import {
   ShieldAlert,
   Timer,
   User,
-  Wrench,
   X,
+  Zap,
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Evidence } from '../components/charts/Evidence'
 import { SectionTitle, useCountUp, useMounted } from '../components/ui/kit'
-import { fmt } from '../lib/format'
-import { INSIGHTS, insightById, type Insight, type Kind } from '../sim/insights'
+import { fmt, pkr } from '../lib/format'
+import { SAVING_NOW_RS } from '../sim/costs'
+import { INSIGHTS, OPEN_RS_MONTH, insightById, type Insight, type Kind } from '../sim/insights'
 import { READINESS, READY_COUNT, ruleForInsight, type Ready } from '../sim/iso'
 import { STAGES, TRACK } from '../sim/tracking'
 
-type Tab = 'all' | 'downtime' | 'problem'
+type Tab = 'all' | 'waste' | 'downtime' | 'problem'
 
-const KIND: Partial<Record<Kind, { label: string; short: string; icon: LucideIcon; cls: string; rgb: string }>> = {
-  downtime: { label: 'Stopping production', short: 'Downtime', icon: Timer, cls: 'bg-alarm-bg text-alarm', rgb: 'rgb(var(--alarm))' },
-  problem: { label: 'Machine problem caught early', short: 'Machine problem', icon: ShieldAlert, cls: 'bg-warn-bg text-warn', rgb: 'rgb(var(--warn))' },
+/** `v`: the CSS colour variable, for tints */
+const KIND: Partial<Record<Kind, { label: string; short: string; icon: LucideIcon; cls: string; rgb: string; v: string }>> = {
+  waste: { label: 'Energy waste', short: 'Energy', icon: Zap, cls: 'bg-mint text-brand', rgb: 'rgb(var(--brand))', v: '--brand' },
+  downtime: { label: 'Stopping production', short: 'Downtime', icon: Timer, cls: 'bg-alarm-bg text-alarm', rgb: 'rgb(var(--alarm))', v: '--alarm' },
+  problem: { label: 'Machine problem caught early', short: 'Machine problem', icon: ShieldAlert, cls: 'bg-warn-bg text-warn', rgb: 'rgb(var(--warn))', v: '--warn' },
+  verified: { label: 'Saving confirmed', short: 'Saved', icon: BadgeCheck, cls: 'bg-mint text-brand', rgb: 'rgb(var(--brand))', v: '--brand' },
 }
 const kindOf = (i: Insight) => KIND[i.kind] ?? KIND.problem!
 
@@ -48,12 +53,17 @@ const TAG: Record<string, string> = {
   'ring-34': 'Ring Frame 34',
   condenser: 'Condenser motor',
   'lt2-harmonics': 'LT#2 capacitors',
+  'compressor-night': 'Night compressor',
+  'restart-peak': 'Restart peak',
+  'ac-persistence': 'AC at night',
+  'lights-verified': 'Daylight lighting',
 }
 const tagOf = (i: Insight) => TAG[i.id] ?? i.where.split(' · ')[0]
 
-/** Downtime first (most yarn first), then machine problems */
-const RANKED = [...INSIGHTS].sort((a, b) => Number(b.kind === 'downtime') - Number(a.kind === 'downtime') || (b.kgMonth ?? 0) - (a.kgMonth ?? 0))
+/** INSIGHTS is already ranked: energy waste (most rupees), downtime (most yarn), machine problems, confirmed savings */
+const RANKED = INSIGHTS
 const MAX_KG = Math.max(1, ...INSIGHTS.map((i) => i.kgMonth ?? 0))
+const MAX_RS = Math.max(1, ...INSIGHTS.map((i) => i.rsMonth))
 
 /** Effort from the measure's cost note: none / low / medium / high */
 const effortOf = (i: Insight) => {
@@ -81,9 +91,7 @@ export function Recommendations() {
   const show = (id: string | null) => navigate({ hash: id ?? '' }, { replace: true })
 
   const downtime = INSIGHTS.filter((i) => i.kind === 'downtime')
-  const problems = INSIGHTS.filter((i) => i.kind === 'problem')
   const kg = downtime.reduce((a, i) => a + (i.kgMonth ?? 0), 0)
-  const moving = INSIGHTS.filter((i) => TRACK[i.id].stage >= 1).length
   const lead = RANKED[0]
   const list = RANKED.filter((i) => tab === 'all' || i.kind === tab)
 
@@ -95,14 +103,17 @@ export function Recommendations() {
         <span className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-sunken text-[12px] font-semibold text-muted">
           <Bot size={13} /> AI advisor
         </span>
+        <span className="inline-flex items-center h-7 px-3 rounded-full bg-warn-bg text-[12px] font-semibold text-warn" title="Simulated from a real mill's electrical drawings; rupee figures are illustrative">
+          Illustrative figures
+        </span>
       </header>
 
       {/* Four numbers */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-5 sm:mt-6">
-        <Tile icon={ListChecks} value={INSIGHTS.length} label="Fixes found" tone="fg" />
-        <Tile icon={Package} value={kg} unit="kg" label="Yarn lost a month" tone="alarm" />
-        <Tile icon={ShieldAlert} value={problems.length} label="Breakdowns caught early" tone="warn" />
-        <Tile icon={Wrench} value={moving} label="Being worked on" tone="brand" />
+        <Tile icon={ListChecks} value={INSIGHTS.filter((i) => i.kind !== 'verified').length} label="Fixes found" tone="fg" />
+        <Tile icon={Zap} value={OPEN_RS_MONTH} prefix="Rs" label="Energy waste to fix, a month" tone="alarm" />
+        <Tile icon={BadgeCheck} value={SAVING_NOW_RS} prefix="Rs" label="Saving now, measured, a month" tone="brand" />
+        <Tile icon={Package} value={kg} unit="kg" label="Yarn lost a month" tone="warn" />
       </section>
 
       {/* Start here + where every fix stands */}
@@ -124,6 +135,7 @@ export function Recommendations() {
             {(
               [
                 ['all', 'All'],
+                ['waste', 'Energy'],
                 ['downtime', 'Downtime'],
                 ['problem', 'Machine'],
               ] as [Tab, string][]
@@ -241,7 +253,7 @@ function IsoReadiness() {
 const TONE = { alarm: 'text-alarm', warn: 'text-warn', brand: 'text-brand', fg: 'text-fg' } as const
 const TONE_BG = { alarm: 'bg-alarm-bg', warn: 'bg-warn-bg', brand: 'bg-mint', fg: 'bg-sunken' } as const
 
-function Tile({ icon: Icon, value, unit, label, tone }: { icon: LucideIcon; value: number; unit?: string; label: string; tone: keyof typeof TONE }) {
+function Tile({ icon: Icon, value, unit, prefix, label, tone }: { icon: LucideIcon; value: number; unit?: string; prefix?: string; label: string; tone: keyof typeof TONE }) {
   const v = useCountUp(value)
   return (
     <div className="rise rounded-2xl border border-line bg-panel p-3.5 sm:p-4 flex flex-col justify-between gap-4 min-w-0">
@@ -250,6 +262,7 @@ function Tile({ icon: Icon, value, unit, label, tone }: { icon: LucideIcon; valu
       </span>
       <div>
         <div className={clsx('num font-display font-bold text-[28px] sm:text-[34px] leading-none tracking-tight', TONE[tone])}>
+          {prefix && <span className="text-[14px] sm:text-[15px] font-semibold text-muted mr-1">{prefix}</span>}
           {fmt(v)}
           {unit && <span className="text-[14px] sm:text-[15px] font-semibold text-muted ml-1">{unit}</span>}
         </div>
@@ -299,9 +312,24 @@ function Owner({ name, due }: { name: string; due?: string }) {
   )
 }
 
-/** Yarn lost per month as a bar, or the breakdown risk for machine problems */
+/** Rupees a month (energy), yarn lost per month (downtime), or the breakdown risk */
 function Impact({ i, big }: { i: Insight; big?: boolean }) {
   const on = useMounted()
+  if (i.rsMonth > 0) {
+    const saved = i.kind === 'verified'
+    return (
+      <div className="min-w-0">
+        <div className="flex items-baseline gap-1.5">
+          <span className="text-[12px] text-muted">Rs</span>
+          <span className={clsx('num font-display font-bold leading-none text-brand', big ? 'text-[40px]' : 'text-[22px]')}>{fmt(i.rsMonth)}</span>
+          <span className="text-[12px] text-muted">{saved ? 'saved / month' : '/ month'}</span>
+        </div>
+        <div className="h-1.5 rounded-full bg-sunken mt-2 overflow-hidden">
+          <div className="h-full rounded-full bg-brand transition-[width] duration-1000" style={{ width: on ? `${(i.rsMonth / MAX_RS) * 100}%` : 0 }} />
+        </div>
+      </div>
+    )
+  }
   if (i.kgMonth)
     return (
       <div className="min-w-0">
@@ -326,10 +354,11 @@ function Impact({ i, big }: { i: Insight; big?: boolean }) {
 
 function LeadCard({ i, onOpen }: { i: Insight; onOpen: () => void }) {
   const tr = TRACK[i.id]
+  const v = kindOf(i).v
   return (
     <article
-      className="rise rounded-2xl border border-alarm/40 p-5 sm:p-6 flex flex-col gap-5 min-w-0"
-      style={{ background: 'radial-gradient(120% 100% at 0% 0%, rgb(var(--alarm) / 0.13), rgb(var(--panel)) 60%)' }}
+      className="rise rounded-2xl border p-5 sm:p-6 flex flex-col gap-5 min-w-0"
+      style={{ borderColor: `rgb(var(${v}) / 0.4)`, background: `radial-gradient(120% 100% at 0% 0%, rgb(var(${v}) / 0.13), rgb(var(--panel)) 60%)` }}
     >
       <div className="flex items-center justify-between gap-3">
         <span className="text-[11px] uppercase tracking-[0.12em] font-semibold text-faint">Start here</span>
@@ -524,9 +553,14 @@ function Drawer({ i, onClose }: { i: Insight; onClose: () => void }) {
           {/* Key facts */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <div className="col-span-2 sm:col-span-1 rounded-xl border border-line p-3">
-              <div className="text-[11px] text-muted">{i.kgMonth ? 'Yarn lost / month' : 'At stake'}</div>
-              <div className={clsx('num font-display font-bold mt-1 leading-tight', i.kgMonth ? 'text-[22px] text-alarm' : 'text-[15px] text-warn')}>
-                {i.kgMonth ? `${fmt(i.kgMonth)} kg` : 'Breakdown'}
+              <div className="text-[11px] text-muted">{i.rsMonth > 0 ? (i.kind === 'verified' ? 'Saved / month' : 'Energy cost / month') : i.kgMonth ? 'Yarn lost / month' : 'At stake'}</div>
+              <div
+                className={clsx(
+                  'num font-display font-bold mt-1 leading-tight',
+                  i.rsMonth > 0 ? 'text-[20px] text-brand' : i.kgMonth ? 'text-[22px] text-alarm' : 'text-[15px] text-warn',
+                )}
+              >
+                {i.rsMonth > 0 ? pkr(i.rsMonth) : i.kgMonth ? `${fmt(i.kgMonth)} kg` : 'Breakdown'}
               </div>
             </div>
             <Fact icon={Gauge} label="Cost to fix" value={tr.measure.cost} />

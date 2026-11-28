@@ -411,7 +411,7 @@ const A: Record<string, () => Answer> = {
         '**One thing to check:** Solar Panel 2068 on LT#3&4 is making **6% less per kWp** than the other two arrays. That usually means dirty panels, a tripped string or an inverter issue on Inverter 8.',
       ],
       attach: <Table head={['Array', 'Size', 'kWh per kWp (30 days)', 'Status']} right={[1, 2]} rows={rows} />,
-      sources: 'Inverter data loggers, PVsyst simulation report from Din',
+      sources: 'Inverter data loggers, PVsyst simulation report from the mill',
       followUps: ['How much are we spending on electricity this month?'],
     }
   },

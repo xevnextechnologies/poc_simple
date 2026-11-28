@@ -2,14 +2,15 @@
 // always shows the same story.
 // Colours come from a palette: the fixed light deck colours by default, or,
 // with `themed`, the current theme's colours read from the page (CSS variables).
-import { Suspense, lazy, useLayoutEffect, useRef, useState } from 'react'
+import { Suspense, lazy } from 'react'
 import { machineById } from '../../data/din'
 import { fmt, hhmm } from '../../lib/format'
 import { DAY_CURVE, machineAt, pkMidnight } from '../../sim/engine'
 import { MDI } from '../../sim/insights'
 import { bySection, dur, monthStops, reasonById } from '../../sim/downtime'
 import { BUS_PQ, ORDERS, currentLimit } from '../../sim/pq'
-import { C, FONT } from './theme'
+import { FONT } from './theme'
+import { useChartPalette, type Palette } from './palette'
 
 // ECharts is large: load it only when a proof chart is actually shown
 const ReactECharts = lazy(() => import('echarts-for-react'))
@@ -23,63 +24,6 @@ const days = (n: number) => {
 const rnd = (seed: number) => {
   const x = Math.sin(seed * 9301 + 49297) * 233280
   return x - Math.floor(x)
-}
-
-interface Palette {
-  grid: string
-  brand: string
-  brandDark: string
-  ink: string
-  muted: string
-  faint: string
-  line: string
-  warn: string
-  alarm: string
-  mint: string
-  amber: string
-  idle: string
-  /** Tooltip background and the border around highlighted points */
-  panel: string
-  warnTint: string
-  gridTint: string
-  animate: boolean
-}
-
-/** The original light deck colours (used by pages not yet on the theme system) */
-const LIGHT: Palette = {
-  ...C,
-  amber: '#E0A100',
-  idle: '#A3ADA7',
-  panel: '#fff',
-  warnTint: 'rgba(169,104,19,0.10)',
-  gridTint: 'rgba(61,127,196,0.12)',
-  animate: false,
-}
-
-/** The current theme's colours, read from the CSS variables around `el` */
-function readPalette(el: HTMLElement): Palette {
-  const cs = getComputedStyle(el)
-  const parts = (n: string) => cs.getPropertyValue(`--${n}`).trim().split(/\s+/).join(',')
-  const rgb = (n: string) => `rgb(${parts(n)})`
-  const rgba = (n: string, a: number) => `rgba(${parts(n)},${a})`
-  return {
-    grid: C.grid,
-    brand: rgb('brand'),
-    brandDark: rgb('fg'),
-    ink: rgb('fg'),
-    muted: rgb('muted'),
-    faint: rgb('faint'),
-    line: rgb('line'),
-    warn: rgb('warn'),
-    alarm: rgb('alarm'),
-    mint: rgba('brand', 0.15),
-    amber: rgb('warn'),
-    idle: rgb('faint'),
-    panel: rgb('sunken'),
-    warnTint: rgba('warn', 0.12),
-    gridTint: 'rgba(61,127,196,0.18)',
-    animate: true,
-  }
 }
 
 function option(id: string, P: Palette) {
@@ -363,18 +307,7 @@ function option(id: string, P: Palette) {
  * (theme-dark) page, light everywhere else.
  */
 export function Evidence({ id, height = 190, themed }: { id: string; height?: number; themed?: boolean }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [palette, setPalette] = useState<Palette>(LIGHT)
-
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el || !(themed ?? !!el.closest('.theme-dark'))) return
-    setPalette(readPalette(el))
-    // Recolour when the presenter switches theme
-    const onTheme = () => setPalette(readPalette(el))
-    window.addEventListener('themechange', onTheme)
-    return () => window.removeEventListener('themechange', onTheme)
-  }, [themed])
+  const { ref, palette } = useChartPalette(themed)
 
   const o = option(id, palette)
   if (!o) return null

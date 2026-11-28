@@ -8,11 +8,13 @@ import { MachineHealth } from './pages/MachineHealth'
 import { AskEnervtek } from './pages/AskEnervtek'
 import { DowntimeNow } from './pages/DowntimeNow'
 import { DowntimeMonth } from './pages/DowntimeMonth'
+import { EnergySavings } from './pages/EnergySavings'
 import { DemoLayer } from './components/demo/DemoLayer'
 
-// Simple version of the POC: seven screens, opening on "Mill today".
+// Hackathon version: eight screens, energy first, opening on "Mill today".
 const BUILT: Record<string, () => JSX.Element> = {
   '/today': Overview,
+  '/energy': EnergySavings,
   '/map': MillMapLive,
   '/downtime': DowntimeNow,
   '/downtime-month': DowntimeMonth,
